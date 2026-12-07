@@ -8,7 +8,6 @@ using System.Windows.Forms;
 
 namespace CmccEdu
 {
-    /// <summary>菜单里的一项。</summary>
     internal sealed class MenuEntry
     {
         public string Text;
@@ -22,12 +21,6 @@ namespace CmccEdu
         }
     }
 
-    /// <summary>
-    /// 分层窗口菜单（per-pixel alpha）。
-    /// ContextMenuStrip 想做成圆角只能用 Region 裁剪，而 Region 不做抗锯齿，边缘是阶梯。
-    /// 这里改成自己画一张 32 位带 alpha 的位图，用 UpdateLayeredWindow 贴上去，
-    /// 圆角、边框、阴影都是真正的平滑边缘。
-    /// </summary>
     internal sealed class LayeredMenu : Form
     {
         private const int WS_EX_LAYERED = 0x00080000;
@@ -51,33 +44,28 @@ namespace CmccEdu
             ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc,
             int crKey, ref BLENDFUNCTION pblend, int dwFlags);
 
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetDC(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hdc);
-
-        private const int RowHeight = 30;
-        private const int SepHeight = 11;
-        private const int PadY = 6;
-        private const int PadX = 14;
-        private const int CheckW = 22;
-        private const int Radius = 8;
-        private const int Shadow = 0;   // 不画阴影，窗口边缘就是菜单边缘
-
-        /// <summary>窗口四周的透明阴影宽度。外部定位时要减去它，否则视觉间距会多出一圈。</summary>
-        public const int ShadowSize = Shadow;
+        [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hdc);
+        [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
+        [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr h);
 
         private readonly List<MenuEntry> _entries = new List<MenuEntry>();
-        private readonly Font _font = new Font("微软雅黑", 10f);
+        private readonly int _rowHeight;
+        private readonly int _sepHeight;
+        private readonly int _padY;
+        private readonly int _padX;
+        private readonly int _checkW;
+        private readonly float _radius;
         private readonly int _width;
         private readonly int _height;
+        private readonly bool _hasCheck;
+
         private int _hover = -1;
-        private System.Windows.Forms.Timer _closeWatch;
-        private bool _armed;   // 见过一次鼠标松开后才允许因点外部而关闭
+        private Timer _closeWatch;
+        private bool _armed;
 
         public LayeredMenu(IEnumerable<MenuEntry> entries)
         {
@@ -87,9 +75,19 @@ namespace CmccEdu
             TopMost = true;
             AutoScaleMode = AutoScaleMode.None;
 
-            foreach (var e in entries) _entries.Add(e);
+            _rowHeight = UiTheme.S(30);
+            _sepHeight = UiTheme.S(11);
+            _padY = UiTheme.S(6);
+            _padX = UiTheme.S(14);
+            _checkW = UiTheme.S(22);
+            _radius = UiTheme.Sf(8f);
 
-            // 量一遍宽度
+            foreach (var e in entries) _entries.Add(e);
+            foreach (var e in _entries)
+            {
+                if (!e.IsSeparator && e.Checked) { _hasCheck = true; break; }
+            }
+
             int textW = 0;
             using (var bmp = new Bitmap(1, 1))
             using (var g = Graphics.FromImage(bmp))
@@ -98,21 +96,18 @@ namespace CmccEdu
                 foreach (var e in _entries)
                 {
                     if (e.IsSeparator) continue;
-                    var sz = g.MeasureString(e.Text, _font);
-                    if ((int)Math.Ceiling(sz.Width) > textW) textW = (int)Math.Ceiling(sz.Width);
+                    var sz = g.MeasureString(e.Text, UiTheme.Regular10);
+                    int w = (int)Math.Ceiling(sz.Width);
+                    if (w > textW) textW = w;
                 }
             }
 
-            bool hasCheck = false;
-            foreach (var e in _entries) if (!e.IsSeparator && e.Checked) { hasCheck = true; break; }
+            int contentW = _padX * 2 + textW + UiTheme.S(10) + (_hasCheck ? _checkW : 0);
+            _width = Math.Max(UiTheme.S(144), contentW);
 
-            int contentW = PadX * 2 + textW + 8 + (hasCheck ? CheckW : 0);
-            _width = Math.Max(140, contentW) + Shadow * 2;
-
-            int h = PadY * 2 + Shadow * 2;
-            foreach (var e in _entries) h += e.IsSeparator ? SepHeight : RowHeight;
+            int h = _padY * 2;
+            foreach (var e in _entries) h += e.IsSeparator ? _sepHeight : _rowHeight;
             _height = h;
-
             Size = new Size(_width, _height);
         }
 
@@ -126,10 +121,10 @@ namespace CmccEdu
             }
         }
 
-        /// <summary>在屏幕坐标处弹出。</summary>
+        protected override bool ShowWithoutActivation { get { return false; } }
+
         public void ShowAt(Point screenPoint)
         {
-            // 超出屏幕时往上/往左挪
             var wa = Screen.FromPoint(screenPoint).WorkingArea;
             int x = Math.Min(screenPoint.X, wa.Right - _width);
             int y = Math.Min(screenPoint.Y, wa.Bottom - _height);
@@ -140,17 +135,12 @@ namespace CmccEdu
             Show();
             Render();
 
-            // 托盘右键弹菜单时，本进程可能没拿到前台权限：窗口显示出来但没被激活，
-            // 点别处不会触发 Deactivate，菜单会一直挂着。这里主动抢一次焦点兜底。
             try { Activate(); SetForegroundWindow(Handle); }
-            catch (Exception ex) { AppLog.Write("菜单抢焦点失败：" + ex.Message, "UI"); }
+            catch { }
 
-            _closeWatch = new System.Windows.Forms.Timer { Interval = 80 };
+            _closeWatch = new Timer { Interval = 80 };
             _closeWatch.Tick += delegate
             {
-                // 打开菜单那一下鼠标还按着（下拉框是 MouseDown 弹出的），
-                // 此时光标在菜单外会被当成“点了别处”而误关。
-                // 所以必须先见到一次鼠标松开，才开始监听外部点击。
                 if (Control.MouseButtons == MouseButtons.None) { _armed = true; return; }
                 if (!_armed) return;
                 if (Bounds.Contains(Cursor.Position)) return;
@@ -170,82 +160,62 @@ namespace CmccEdu
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     g.Clear(Color.Transparent);
 
-                    var body = new Rectangle(Shadow, Shadow, _width - Shadow * 2, _height - Shadow * 2);
-
-
-                    using (var path = UiButton.RoundedPath(
-                        new RectangleF(body.X + 0.5f, body.Y + 0.5f, body.Width - 1f, body.Height - 1f), Radius))
+                    using (var path = UiTheme.RoundedPath(new RectangleF(0.5f, 0.5f, _width - 1f, _height - 1f), _radius))
                     {
                         using (var fill = new SolidBrush(Color.White))
                             g.FillPath(fill, path);
-                        using (var pen = new Pen(Color.FromArgb(227, 230, 234), 1f))
+                        using (var pen = new Pen(UiTheme.InputBorder, 1f))
                             g.DrawPath(pen, path);
                     }
 
-                    // 内容
-                    float y = body.Y + PadY;
+                    float y = _padY;
                     for (int i = 0; i < _entries.Count; i++)
                     {
                         var e = _entries[i];
                         if (e.IsSeparator)
                         {
-                            using (var pen = new Pen(Color.FromArgb(232, 235, 239), 1f))
-                                g.DrawLine(pen, body.X + 12, y + SepHeight / 2f, body.Right - 12, y + SepHeight / 2f);
-                            y += SepHeight;
+                            using (var pen = new Pen(UiTheme.Line, 1f))
+                                g.DrawLine(pen, UiTheme.Sf(12f), y + _sepHeight / 2f, _width - UiTheme.Sf(12f), y + _sepHeight / 2f);
+                            y += _sepHeight;
                             continue;
                         }
 
                         if (i == _hover)
                         {
-                            using (var hp = UiButton.RoundedPath(
-                                new RectangleF(body.X + 4.5f, y + 1f, body.Width - 8f, RowHeight - 2f), 6))
+                            using (var hp = UiTheme.RoundedPath(
+                                new RectangleF(UiTheme.Sf(4.5f), y + 1f, _width - UiTheme.Sf(9f), _rowHeight - 2f), UiTheme.Sf(6f)))
                             using (var hb = new SolidBrush(Color.FromArgb(239, 244, 255)))
                                 g.FillPath(hb, hp);
                         }
 
-                        float tx = body.X + PadX + (HasCheck ? CheckW : 0);
-
-                        if (HasCheck)
+                        float tx = _padX + (_hasCheck ? _checkW : 0);
+                        if (_hasCheck && e.Checked)
                         {
-                            if (e.Checked)
+                            float cx = _padX + UiTheme.Sf(3f);
+                            float cy = y + _rowHeight / 2f;
+                            using (var pen = new Pen(UiTheme.Accent, UiTheme.Sf(1.7f)))
                             {
-                                float cx = body.X + PadX + 3f;
-                                float cy = y + RowHeight / 2f;
-                                using (var pen = new Pen(Color.FromArgb(37, 99, 235), 1.7f))
+                                pen.StartCap = LineCap.Round;
+                                pen.EndCap = LineCap.Round;
+                                g.DrawLines(pen, new PointF[]
                                 {
-                                    pen.StartCap = LineCap.Round;
-                                    pen.EndCap = LineCap.Round;
-                                    g.DrawLines(pen, new PointF[]
-                                    {
-                                        new PointF(cx,        cy),
-                                        new PointF(cx + 3.8f, cy + 3.6f),
-                                        new PointF(cx + 9.2f, cy - 4.2f)
-                                    });
-                                }
+                                    new PointF(cx, cy),
+                                    new PointF(cx + UiTheme.Sf(3.8f), cy + UiTheme.Sf(3.6f)),
+                                    new PointF(cx + UiTheme.Sf(9.2f), cy - UiTheme.Sf(4.2f))
+                                });
                             }
-                            else tx = body.X + PadX + CheckW - 10;   // 未选中项与选中项文字对齐
                         }
 
-                        // 用实测字高做垂直居中。StringFormat.LineAlignment 居中的是"行框"，
-                        // 行框含上下留白，中文字形会显得偏上或偏下。
-                        var textSize = g.MeasureString(e.Text, _font);
-                        float ty = y + (RowHeight - textSize.Height) / 2f;
-                        g.DrawString(e.Text, _font, Brushes.Black, new PointF(tx, ty));
+                        var textSize = g.MeasureString(e.Text, UiTheme.Regular10);
+                        float ty = y + (_rowHeight - textSize.Height) / 2f;
+                        using (var tb = new SolidBrush(UiTheme.Text))
+                            g.DrawString(e.Text, UiTheme.Regular10, tb, new PointF(tx, ty));
 
-                        y += RowHeight;
+                        y += _rowHeight;
                     }
                 }
 
                 ApplyLayered(bmp);
-            }
-        }
-
-        private bool HasCheck
-        {
-            get
-            {
-                foreach (var e in _entries) if (!e.IsSeparator && e.Checked) return true;
-                return false;
             }
         }
 
@@ -268,7 +238,6 @@ namespace CmccEdu
                     SourceConstantAlpha = 255,
                     AlphaFormat = AC_SRC_ALPHA
                 };
-
                 UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
             }
             finally
@@ -280,18 +249,12 @@ namespace CmccEdu
             }
         }
 
-        [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
-        [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
-        [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
-        [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr h);
-
-        /// <summary>把客户区 Y 转成项下标。</summary>
         private int IndexAt(int clientY)
         {
-            float y = Shadow + PadY;
+            float y = _padY;
             for (int i = 0; i < _entries.Count; i++)
             {
-                float h = _entries[i].IsSeparator ? SepHeight : RowHeight;
+                float h = _entries[i].IsSeparator ? _sepHeight : _rowHeight;
                 if (clientY >= y && clientY < y + h)
                     return _entries[i].IsSeparator ? -1 : i;
                 y += h;
@@ -326,19 +289,17 @@ namespace CmccEdu
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-
             if (e.KeyCode == Keys.Escape) { Close(); return; }
 
             if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)
             {
-                // 全是分隔符时没有可选项，直接忽略，否则下面的循环会转不出来
                 bool hasItem = false;
                 foreach (var it in _entries) { if (!it.IsSeparator) { hasItem = true; break; } }
                 if (!hasItem) return;
 
                 int dir = e.KeyCode == Keys.Down ? 1 : -1;
                 int idx = _hover;
-                int guard = 0;   // 兜底：不管数据多奇怪，最多绕两圈就放弃
+                int guard = 0;
                 do
                 {
                     idx += dir;
@@ -369,18 +330,13 @@ namespace CmccEdu
 
         protected override void Dispose(bool disposing)
         {
-            // 菜单是每次打开都新建的，字体必须跟着释放，否则每开一次漏一个 GDI 句柄
-            if (disposing)
+            if (disposing && _closeWatch != null)
             {
-                if (_closeWatch != null) { _closeWatch.Stop(); _closeWatch.Dispose(); _closeWatch = null; }
-                _font.Dispose();
+                _closeWatch.Stop();
+                _closeWatch.Dispose();
+                _closeWatch = null;
             }
             base.Dispose(disposing);
-        }
-
-        protected override bool ShowWithoutActivation
-        {
-            get { return false; }
         }
     }
 }

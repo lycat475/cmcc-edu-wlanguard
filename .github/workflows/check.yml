@@ -1,4 +1,4 @@
-name: build check
+name: build and test
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
 
 jobs:
   build:
-    name: compile and verify
+    name: build and test
     runs-on: windows-latest
 
     steps:
@@ -33,6 +33,10 @@ jobs:
           Write-Host ("size: " + [math]::Round($exe.Length/1KB,1) + " KB")
           Write-Host ("sha256: " + $hash)
 
+      - name: run tests
+        shell: powershell
+        run: .\test.ps1
+
       - name: parse all ps1
         shell: powershell
         run: |
@@ -55,7 +59,6 @@ jobs:
             Write-Host ("failed with " + $failed + " syntax errors")
             exit 1
           }
-          Write-Host ($files.Count.ToString() + " script(s) parsed OK")
 
       - name: reject private files
         shell: powershell

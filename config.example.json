@@ -1,14 +1,11 @@
 {
-    "ssid": "CMCC-EDU",
-    "portal": "",
-    "acName": "",
-    "triggerUrl": "http://www.baidu.com/",
-    "rememberCookie": "",
-    "username": "",
-    "password": "",
-    "loginMode": "dynamic",
-    "autoCookies": "",
-    "autoload": "checked",
-    "guiStartMode": "tray",
-    "interval": 60
+  "ssid": "CMCC-EDU",
+  "portal": "",
+  "acName": "",
+  "triggerUrl": "http://www.baidu.com/",
+  "loginMode": "dynamic",
+  "autoload": "checked",
+  "guiStartMode": "tray",
+  "logoutOnShutdown": "true",
+  "interval": 60
 }

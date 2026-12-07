@@ -6,10 +6,6 @@ using System.Windows.Forms;
 
 namespace CmccEdu
 {
-    /// <summary>
-    /// 细滚动条：宽 8px、圆角滑块，替代 TextBox 自带的 17px 灰色滚动条。
-    /// TextBox 关掉 ScrollBars 后仍然可以用滚轮/键盘滚动，我们只负责显示和拖动。
-    /// </summary>
     internal sealed class ThinScrollBar : Control
     {
         private const uint EM_GETFIRSTVISIBLELINE = 0x00CE;
@@ -20,6 +16,7 @@ namespace CmccEdu
         private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
         private readonly TextBox _target;
+        private float _cachedLineHeight;
         private bool _hover;
         private bool _dragging;
         private int _dragOffset;
@@ -27,7 +24,7 @@ namespace CmccEdu
         public ThinScrollBar(TextBox target)
         {
             _target = target;
-            Width = 8;
+            Width = UiTheme.S(8);
             SetStyle(ControlStyles.UserPaint
                    | ControlStyles.AllPaintingInWmPaint
                    | ControlStyles.OptimizedDoubleBuffer
@@ -36,18 +33,22 @@ namespace CmccEdu
             Cursor = Cursors.Default;
 
             target.TextChanged += delegate { Sync(); };
-            target.MouseWheel += delegate { BeginInvoke(new Action(Sync)); };
+            target.MouseWheel += delegate { if (IsHandleCreated) BeginInvoke(new Action(Sync)); };
             target.KeyUp += delegate { Sync(); };
             target.Resize += delegate { Sync(); };
+            target.FontChanged += delegate { _cachedLineHeight = 0f; Sync(); };
         }
 
-        /// <summary>线高（像素）。用字体高度近似。</summary>
         private float LineHeight
         {
             get
             {
-                using (var g = _target.CreateGraphics())
-                    return g.MeasureString("汉", _target.Font).Height;
+                if (_cachedLineHeight <= 0f)
+                {
+                    var sz = TextRenderer.MeasureText("汉", _target.Font);
+                    _cachedLineHeight = Math.Max(1f, sz.Height);
+                }
+                return _cachedLineHeight;
             }
         }
 
@@ -65,11 +66,10 @@ namespace CmccEdu
 
         private int VisibleLines()
         {
-            int n = (int)(_target.ClientSize.Height / Math.Max(1f, LineHeight));
+            int n = (int)(_target.ClientSize.Height / LineHeight);
             return Math.Max(1, n);
         }
 
-        /// <summary>根据 TextBox 状态重算滑块并重绘。</summary>
         public void Sync()
         {
             Visible = TotalLines() > VisibleLines();
@@ -89,7 +89,7 @@ namespace CmccEdu
             if (total <= visible) return track;
 
             float ratio = (float)visible / total;
-            float thumbH = Math.Max(24f, track.Height * ratio);
+            float thumbH = Math.Max(UiTheme.Sf(24f), track.Height * ratio);
             float maxTop = track.Height - thumbH;
 
             int first = FirstVisibleLine();
@@ -115,7 +115,7 @@ namespace CmccEdu
                         : _hover ? Color.FromArgb(160, 166, 174)
                                  : Color.FromArgb(205, 210, 216);
 
-            using (var path = UiButton.RoundedPath(thumb, 4))
+            using (var path = UiTheme.RoundedPath(thumb, Width / 2f))
             using (var brush = new SolidBrush(color))
                 g.FillPath(brush, path);
         }
@@ -134,7 +134,6 @@ namespace CmccEdu
             }
             else
             {
-                // 点空白：滑块中心跳到点击处
                 _dragging = true;
                 _dragOffset = (int)(thumb.Height / 2);
                 DragTo(e.Y);

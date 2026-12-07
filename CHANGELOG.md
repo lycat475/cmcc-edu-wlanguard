@@ -1,6 +1,14 @@
 # 版本记录
 
-每个版本对应 `release/` 里的一个 zip 快照，哈希为 SHA256。
+## v3.0.0
+
+架构重构与可靠性修复：
+
+- **单进程架构**：面板与守护合一，取消 `guard.pid`、`Process.Kill()` 与 2 秒文件轮询，改为进程内实时事件推送，同时保留 `-loop` / `-logout` / `-force` / `-diagnose` 命令行模式并附加父进程控制台输出。
+- **网络与代理兼容**：所有探测与 Portal 请求显式设置 `Proxy = null` 绕过系统代理；用 Windows `wlanapi.dll` 原生接口替代 `netsh` 子进程查询；获取本机 IPv4 时过滤 TUN/虚拟网卡与 APIPA 网段。
+- **协议与配置修复**：自动持久化识别到的 `lastPortal` / `lastAcName` 并缓存 `logon.jsp` `paramStr`，修复默认配置下无法下线及关机下线超时未透传问题；修复 `Config.Save` 缓存未失效、旧明文配置自动迁移、无 IP 退避间隔被覆盖、单实例 `_showEvent` 未监听与静态模式「刷新 Cookie」误触发短信等缺陷。
+- **真正单文件与界面改进**：将 `app.ico` 与 DPI 感知清单嵌入 exe；补齐 `DestroyIcon` 释放与共享字体缓存；新增「高级设置」弹窗并统一开机自启任务；日志超过 512 KB 自动轮转。
+- **自动化测试**：新增 21 项单元测试与基于本地 `HttpListener` Mock Portal 的端到端测试（`test.ps1`），接入 GitHub Actions。
 
 ---
 
