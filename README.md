@@ -2,6 +2,7 @@
 
 [![.NET Framework 4.8](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)](#)
+[![AI-Assisted](https://img.shields.io/badge/AI-Assisted-6e7681)](#)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 中国移动校园网（CMCC-EDU）Portal 自动认证与断网守护工具。单文件绿色运行，基于系统内置 .NET Framework 4.8，无第三方依赖。
